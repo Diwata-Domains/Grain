@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from grain.adapters.adapter_config import load_adapter_profiles
-from grain.cli.output import CommandResult
 from grain.domain.adapters import AdapterProfile
 from grain.domain.errors import ConfigError, MissingPathError
 from grain.domain.orchestrator import (
@@ -18,6 +18,9 @@ from grain.domain.orchestrator import (
 
 _TOKEN_PATTERN = re.compile(r"[a-z0-9_]+")
 _PHASE_SPLIT_PATTERN = re.compile(r"\s*(?:,| and )\s*", re.IGNORECASE)
+
+if TYPE_CHECKING:
+    from grain.cli.output import CommandResult
 
 
 def build_task_level_plan(
@@ -34,7 +37,7 @@ def build_task_level_plan(
     """
     if not scope_summary.strip():
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration task-plan",
                 errors=["scope_summary is required"],
@@ -46,7 +49,7 @@ def build_task_level_plan(
         profiles = load_adapter_profiles(root)
     except (MissingPathError, ConfigError) as exc:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration task-plan",
                 errors=[exc.message] + ([exc.detail] if exc.detail else []),
@@ -57,7 +60,7 @@ def build_task_level_plan(
     filter_error, profiles = _filter_profiles(profiles, adapter_ids)
     if filter_error:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration task-plan",
                 errors=[filter_error],
@@ -88,7 +91,7 @@ def build_task_level_plan(
             cross_domain_flags=[],
             split_recommendations=[],
         )
-        return CommandResult(ok=True, command="orchestration task-plan", repo=str(root)), plan
+        return _command_result(ok=True, command="orchestration task-plan", repo=str(root)), plan
 
     candidates = _build_packet_candidates(active, scope_summary)
     links = _build_dependency_links(active, candidates)
@@ -106,7 +109,7 @@ def build_task_level_plan(
         cross_domain_flags=cross_domain_flags,
         split_recommendations=split_recommendations,
     )
-    return CommandResult(ok=True, command="orchestration task-plan", repo=str(root)), plan
+    return _command_result(ok=True, command="orchestration task-plan", repo=str(root)), plan
 
 
 def analyze_scope_signals(
@@ -121,7 +124,7 @@ def analyze_scope_signals(
     """
     if not scope_summary.strip():
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration scope-signals",
                 errors=["scope_summary is required"],
@@ -133,7 +136,7 @@ def analyze_scope_signals(
         profiles = load_adapter_profiles(root)
     except (MissingPathError, ConfigError) as exc:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration scope-signals",
                 errors=[exc.message] + ([exc.detail] if exc.detail else []),
@@ -144,7 +147,7 @@ def analyze_scope_signals(
     filter_error, profiles = _filter_profiles(profiles, adapter_ids)
     if filter_error:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration scope-signals",
                 errors=[filter_error],
@@ -159,6 +162,7 @@ def analyze_scope_signals(
     for profile, score in ranked_profiles:
         capability = profile.get_capabilities()
         detect_signal = capability.detect_scope(scope_summary)
+        impact_signal = capability.analyze_impact(detect_signal.file_patterns)
         signals.append(
             {
                 "adapter_id": profile.adapter_id,
@@ -166,6 +170,10 @@ def analyze_scope_signals(
                 "score": score,
                 "file_patterns": detect_signal.file_patterns,
                 "relevant_areas": detect_signal.relevant_areas,
+                "impact": {
+                    "affected_files": impact_signal.affected_files,
+                    "downstream_areas": impact_signal.downstream_areas,
+                },
                 "active": score > 0,
             }
         )
@@ -180,7 +188,7 @@ def analyze_scope_signals(
         "cross_domain_flags": domains if len(domains) > 1 else [],
     }
     return (
-        CommandResult(ok=True, command="orchestration scope-signals", repo=str(root)),
+        _command_result(ok=True, command="orchestration scope-signals", repo=str(root)),
         payload,
     )
 
@@ -202,7 +210,7 @@ def build_phase_level_plan(
     """
     if not phase_summary.strip():
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration phase-plan",
                 errors=["phase_summary is required"],
@@ -214,7 +222,7 @@ def build_phase_level_plan(
         profiles = load_adapter_profiles(root)
     except (MissingPathError, ConfigError) as exc:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration phase-plan",
                 errors=[exc.message] + ([exc.detail] if exc.detail else []),
@@ -225,7 +233,7 @@ def build_phase_level_plan(
     filter_error, profiles = _filter_profiles(profiles, adapter_ids)
     if filter_error:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="orchestration phase-plan",
                 errors=[filter_error],
@@ -268,11 +276,17 @@ def build_phase_level_plan(
         cross_domain_flags=cross_domain_flags,
         split_recommendations=split_recommendations,
     )
-    return CommandResult(ok=True, command="orchestration phase-plan", repo=str(root)), plan
+    return _command_result(ok=True, command="orchestration phase-plan", repo=str(root)), plan
 
 
 def _generate_plan_id() -> str:
     return f"OP-{uuid4().hex[:8].upper()}"
+
+
+def _command_result(**kwargs):
+    from grain.cli.output import CommandResult
+
+    return CommandResult(**kwargs)
 
 
 def _filter_profiles(
@@ -323,6 +337,11 @@ def _rank_profiles_for_scope(
             " ".join([*detect_signal.file_patterns, *detect_signal.relevant_areas])
         )
         score += len(scope_tokens & signal_tokens)
+        impact_signal = capability.analyze_impact(detect_signal.file_patterns)
+        impact_tokens = _tokenize(
+            " ".join([*impact_signal.affected_files, *impact_signal.downstream_areas])
+        )
+        score += len(scope_tokens & impact_tokens)
 
         ranked.append((profile, score))
 

@@ -8,10 +8,9 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from grain.adapters.adapter_config import load_adapter_profiles
-from grain.cli.output import CommandResult
 from grain.domain.packets import parse_task_metadata
 from grain.services.structural_intelligence_service import (
     StructuralExtraction,
@@ -23,6 +22,9 @@ try:
     import networkx as nx  # type: ignore
 except Exception:  # pragma: no cover - exercised through fallback tests
     nx = None
+
+if TYPE_CHECKING:
+    from grain.cli.output import CommandResult
 
 
 EDGE_CONFIDENCE_VALUES = {"EXTRACTED", "INFERRED", "AMBIGUOUS"}
@@ -76,7 +78,7 @@ def build_knowledge_graph(
     """Build an inspectable knowledge graph artifact from source paths."""
     if not source_paths:
         return (
-            CommandResult(
+            _command_result(
                 ok=False,
                 command="graph build",
                 errors=["source_paths is required"],
@@ -99,7 +101,7 @@ def build_knowledge_graph(
         nodes=nodes,
         edges=edges,
     )
-    return CommandResult(ok=True, command="graph build", repo=str(root)), artifact
+    return _command_result(ok=True, command="graph build", repo=str(root)), artifact
 
 
 def persist_knowledge_graph(
@@ -113,7 +115,7 @@ def persist_knowledge_graph(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(artifact.to_dict(), indent=2) + "\n", encoding="utf-8")
     return (
-        CommandResult(
+        _command_result(
             ok=True,
             command="graph persist",
             repo=str(root),
@@ -140,7 +142,7 @@ def build_and_persist_knowledge_graph(
         "graph": artifact.to_dict(),
     }
     return (
-        CommandResult(
+        _command_result(
             ok=True,
             command="graph build",
             repo=str(root),
@@ -148,6 +150,12 @@ def build_and_persist_knowledge_graph(
         ),
         payload,
     )
+
+
+def _command_result(**kwargs):
+    from grain.cli.output import CommandResult
+
+    return CommandResult(**kwargs)
 
 
 def _new_graph_id() -> str:
@@ -296,6 +304,8 @@ def _add_task_packet_nodes(root: Path, graph) -> None:
 
 
 def _add_adapter_nodes(root: Path, graph) -> None:
+    from grain.adapters.adapter_config import load_adapter_profiles
+
     try:
         profiles = load_adapter_profiles(root)
     except Exception:

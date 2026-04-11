@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from grain.adapters.capabilities import GraphAwareAdapterCapability
 from grain.domain.adapters import AdapterProfile
 from grain.domain.errors import ConfigError, MissingPathError
 
@@ -31,7 +32,10 @@ def load_adapter_profiles(root: Path) -> list[AdapterProfile]:
         )
 
     text = config_path.read_text(encoding="utf-8")
-    return parse_adapter_profiles_markdown(text)
+    profiles = parse_adapter_profiles_markdown(text)
+    for profile in profiles:
+        profile.capabilities = GraphAwareAdapterCapability(root, profile)
+    return profiles
 
 
 def parse_adapter_profiles_markdown(text: str) -> list[AdapterProfile]:
