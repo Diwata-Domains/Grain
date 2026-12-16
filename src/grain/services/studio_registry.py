@@ -47,6 +47,8 @@ def scan_workspaces(root: Path, max_depth: int = 4) -> list[Path]:
         current = Path(dirpath)
         depth = len(current.relative_to(root).parts)
         dirnames[:] = [d for d in dirnames if d not in _EXCLUDED and depth < max_depth]
-        if "grain.toml" in filenames:
+        # A workspace is marked by grain.toml, or, for older workspaces, by Grain's own
+        # repo marker docs/runtime/PROJECT_RULES.md (see adapters/filesystem.py).
+        if "grain.toml" in filenames or (current / "docs" / "runtime" / "PROJECT_RULES.md").is_file():
             found.append(current)
     return sorted(found)

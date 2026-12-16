@@ -40,3 +40,10 @@ def test_path_with_quote_roundtrips(tmp_path):
     odd = tmp_path / 'we"ird'
     save_registry(p, [odd])
     assert load_registry(p) == [odd]
+
+
+def test_scan_finds_workspaces_marked_only_by_project_rules(tmp_path):
+    old = tmp_path / "products/assay/docs/runtime"
+    old.mkdir(parents=True)
+    (old / "PROJECT_RULES.md").write_text("# rules\n")
+    assert scan_workspaces(tmp_path) == [tmp_path / "products/assay"]

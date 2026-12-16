@@ -102,5 +102,33 @@ def test_same_task_id_in_two_workspaces_matches_own_pr(tmp_path):
 def test_view_to_dict_is_json_shaped(tmp_path):
     ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
     d = view_to_dict(build_view([ws], NOW, fetch=lambda root: None, git_toplevel=lambda p: tmp_path))
-    assert set(d) == {"in_flight", "waiting_on_you", "next", "stale", "missing", "github"}
+    assert set(d) == {"in_flight", "waiting_on_you", "next", "stale", "missing", "github", "unparsed", "ambiguous"}
     assert d["next"][0]["task_id"] == "TASK-0001"
+
+
+def test_monorepo_root_does_not_claim_sibling_prs(tmp_path):
+    root = make_workspace(tmp_path, {"TASK-0019": "review"})
+    make_workspace(tmp_path / "apps/sanctum", {})
+    prs = [PullRequest(240, "MERGED", "feature/sanctum-x-TASK-0019", "u", NOW, NOW)]
+    view = build_view([root, tmp_path / "apps/sanctum"], NOW, fetch=lambda r: prs, git_toplevel=lambda p: tmp_path)
+    assert view.waiting_on_you == []
+    assert [i.task_id for i in view.in_flight] == ["TASK-0019"]
+
+
+def test_duplicate_scopes_reported_and_not_linked(tmp_path):
+    a = make_workspace(tmp_path / "apps/eden", {"TASK-0003": "in_progress"})
+    b = make_workspace(tmp_path / "products/eden", {"TASK-0003": "in_progress"})
+    prs = [PullRequest(250, "OPEN", "feature/eden-wire-TASK-0003", "u", NOW, NOW)]
+    view = build_view([a, b], NOW, fetch=lambda r: prs, git_toplevel=lambda p: tmp_path)
+    assert view.ambiguous == ["eden: apps/eden, products/eden"]
+    assert [(i.workspace, i.pr_number) for i in view.in_flight] == [("apps/eden", None), ("products/eden", None)]
+
+
+def test_unparseable_packets_are_listed_not_dropped(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
+    d = ws / "tasks" / "P1-T02-TASK-0002"
+    d.mkdir()
+    (d / "task.md").write_bytes(b"\xff\xfe not utf-8")
+    view = build_view([ws], NOW, fetch=lambda r: None, git_toplevel=lambda p: tmp_path)
+    assert view.unparsed == ["w TASK-0002"]
+    assert [i.task_id for i in view.next] == ["TASK-0001"]

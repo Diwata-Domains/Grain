@@ -69,7 +69,7 @@ def _title(task_md: Path, fallback: str) -> str:
         for line in task_md.read_text(encoding="utf-8").splitlines():
             if line.startswith("# Task:"):
                 return line[len("# Task:"):].strip() or fallback
-    except OSError:
+    except (OSError, ValueError):
         pass
     return fallback
 
@@ -87,7 +87,7 @@ def list_packets(ws: Workspace) -> list[PacketInfo]:
         task_md = d / "task.md"
         try:
             status = parse_task_metadata(task_md).get("status", "").split()[:1]
-        except OSError:
+        except (OSError, ValueError):  # ValueError covers a non-UTF-8 task.md
             status = []
         packets.append(PacketInfo(
             workspace=ws.name,

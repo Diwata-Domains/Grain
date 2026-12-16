@@ -44,7 +44,7 @@ def _ts(value: str) -> datetime:
 
 def fetch_prs(repo_root: Path, run: Callable[[list[str], Path], tuple[int, str]] = _run) -> list[PullRequest] | None:
     try:
-        code, out = run(["gh", "pr", "list", "--state", "all", "--limit", "300", "--json", _FIELDS], repo_root)
+        code, out = run(["gh", "pr", "list", "--state", "all", "--limit", "1000", "--json", _FIELDS], repo_root)
     except (FileNotFoundError, subprocess.SubprocessError, OSError):
         return None
     if code != 0:
@@ -87,8 +87,34 @@ def _title_matches(title: str, task_id: str, scope: str | None) -> bool:
     return re.match(r"^\w+\(" + re.escape(scope.lower()) + r"\)", t) is not None
 
 
-def match_pr(prs: list[PullRequest], task_id: str, scope: str | None) -> PullRequest | None:
-    hits = [p for p in prs if _matches(p.branch, task_id, scope) or _title_matches(p.title, task_id, scope)]
+def _has_task(pr: PullRequest, task_id: str) -> bool:
+    pattern = re.escape(task_id.lower()) + r"(?!\d)"
+    return bool(re.search(pattern, pr.branch.lower()) or re.search(pattern, pr.title.lower()))
+
+
+def pr_owner(pr: PullRequest, siblings: frozenset[str]) -> str | None:
+    """The sibling scope a PR belongs to: the longest one its branch or title names, else None."""
+    b = pr.branch.lower()
+    tail = b.split("/", 1)[1] if "/" in b else b
+    for scope in sorted(siblings, key=len, reverse=True):
+        if tail.startswith(scope.lower() + "-"):
+            return scope
+    title = pr.title.lower()
+    for scope in sorted(siblings, key=len, reverse=True):
+        if re.match(r"^\w+\(" + re.escape(scope.lower()) + r"\)", title):
+            return scope
+    return None
+
+
+def match_pr(
+    prs: list[PullRequest], task_id: str, scope: str | None, siblings: frozenset[str] | None = None
+) -> PullRequest | None:
+    """Find a packet's PR. With ``siblings`` (every scope in the same repo, this one included),
+    a PR belongs to exactly one workspace: the longest scope it names, or the unscoped one if none."""
+    if siblings is None:
+        hits = [p for p in prs if _matches(p.branch, task_id, scope) or _title_matches(p.title, task_id, scope)]
+    else:
+        hits = [p for p in prs if _has_task(p, task_id) and pr_owner(p, siblings) == scope]
     if not hits:
         return None
     return max(hits, key=lambda p: (p.state == "OPEN", p.updated_at))

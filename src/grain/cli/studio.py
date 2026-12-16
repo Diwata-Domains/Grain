@@ -60,6 +60,10 @@ def _print_text(view: StudioView) -> None:
             click.echo(f"github: unavailable for {repo}")
     for path in view.missing:
         click.echo(f"missing: {path}")
+    for entry in view.unparsed:
+        click.echo(f"unparsed task.md: {entry}")
+    for entry in view.ambiguous:
+        click.echo(f"same scope in one repo, PRs not linked (set a distinct `scope` in grain.toml): {entry}")
 
 
 @studio_group.command("scan")

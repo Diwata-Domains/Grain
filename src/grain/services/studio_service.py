@@ -40,6 +40,8 @@ class StudioView:
     stale: list[StudioItem]
     missing: list[str]
     github: dict[str, bool]
+    unparsed: list[str]      # "<workspace> <TASK-####>" whose task.md has no readable status
+    ambiguous: list[str]     # "<scope>: <path>, <path>" when two workspaces in one repo share a scope
 
 
 def classify(packet: PacketInfo, pr: PullRequest | None, now: datetime) -> tuple[str, str] | None:
@@ -71,27 +73,54 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None) 
     git_toplevel = git_toplevel or studio_workspace._git_toplevel
     sections: dict[str, list[StudioItem]] = {"in_flight": [], "waiting_on_you": [], "next": [], "stale": []}
     missing: list[str] = []
+    unparsed: list[str] = []
+    ambiguous: list[str] = []
     pr_cache: dict[str, list[PullRequest] | None] = {}
 
+    workspaces = []
     for path in paths:
         if not Path(path).is_dir():
             missing.append(str(path))
             continue
-        ws = load_workspace(Path(path), git_toplevel=git_toplevel)
-        prs: list[PullRequest] | None = None
+        workspaces.append(load_workspace(Path(path), git_toplevel=git_toplevel))
+
+    # Sibling scopes per repo: a PR belongs to exactly one workspace in its repo.
+    by_repo: dict[str, list] = {}
+    for ws in workspaces:
         if ws.repo_root is not None:
-            key = str(ws.repo_root)
-            if key not in pr_cache:
-                pr_cache[key] = fetch(ws.repo_root)
-            prs = pr_cache[key]
+            by_repo.setdefault(str(ws.repo_root), []).append(ws)
+    siblings: dict[str, frozenset[str]] = {}
+    duplicated: set[tuple[str, str]] = set()
+    for repo, group in by_repo.items():
+        scopes = [w.scope for w in group if w.scope is not None]
+        siblings[repo] = frozenset(scopes)
+        for scope in sorted({s for s in scopes if scopes.count(s) > 1}):
+            rels = sorted(str(w.path.relative_to(w.repo_root)) for w in group if w.scope == scope)
+            ambiguous.append(f"{scope}: {', '.join(rels)}")
+            duplicated.add((repo, scope))
+
+    for ws in workspaces:
+        prs: list[PullRequest] | None = None
+        repo = str(ws.repo_root) if ws.repo_root is not None else None
+        if repo is not None:
+            if repo not in pr_cache:
+                pr_cache[repo] = fetch(ws.repo_root)
+            prs = pr_cache[repo]
+        is_dup = repo is not None and (repo, ws.scope) in duplicated
+        display = str(ws.path.relative_to(ws.repo_root)) if is_dup else ws.name
         for packet in list_packets(ws):
-            pr = match_pr(prs, packet.task_id, ws.scope) if prs else None
+            if packet.status == "unknown":
+                unparsed.append(f"{display} {packet.task_id}")
+                continue
+            pr = None
+            if prs and not is_dup:
+                pr = match_pr(prs, packet.task_id, ws.scope, siblings.get(repo, frozenset()))
             placed = classify(packet, pr, now)
             if placed is None:
                 continue
             section, label = placed
             item = StudioItem(
-                workspace=packet.workspace, task_id=packet.task_id, title=packet.title,
+                workspace=display, task_id=packet.task_id, title=packet.title,
                 status=packet.status, label=label,
                 pr_url=pr.url if pr else None, pr_number=pr.number if pr else None,
             )
@@ -107,6 +136,8 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None) 
         stale=sorted(sections["stale"], key=order),
         missing=missing,
         github={k: v is not None for k, v in pr_cache.items()},
+        unparsed=sorted(unparsed),
+        ambiguous=ambiguous,
     )
 
 

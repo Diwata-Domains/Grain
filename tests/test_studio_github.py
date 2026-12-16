@@ -70,3 +70,26 @@ def test_title_without_scope_parens_matches_only_unscoped():
     pr = PullRequest(8, "OPEN", "fix/thing", "u", T1, T0, title="Phase 19 work [TASK-0058]")
     assert match_pr([pr], "TASK-0058", None) is pr
     assert match_pr([pr], "TASK-0058", "diwa") is None
+
+
+SIBLINGS = frozenset({"apex", "sanctum", "scry", "scry-crucible"})
+
+
+def test_unscoped_root_rejects_prs_claimed_by_a_sibling_scope():
+    sanctum = PullRequest(240, "MERGED", "feature/sanctum-neighbourhood-TASK-0019", "u", T1, T0)
+    titled = PullRequest(268, "MERGED", "chore/misc", "u", T1, T0, title="feat(apex): thing [TASK-0019]")
+    own = PullRequest(300, "OPEN", "chore/root-cleanup-TASK-0019", "u", T1, T0, title="chore: root [TASK-0019]")
+    assert match_pr([sanctum, titled], "TASK-0019", None, SIBLINGS) is None
+    assert match_pr([sanctum, titled, own], "TASK-0019", None, SIBLINGS) is own
+
+
+def test_longest_sibling_scope_wins():
+    pr = PullRequest(7, "OPEN", "feature/scry-crucible-foo-TASK-0007", "u", T1, T0)
+    assert match_pr([pr], "TASK-0007", "scry", SIBLINGS) is None
+    assert match_pr([pr], "TASK-0007", "scry-crucible", SIBLINGS) is pr
+
+
+def test_fetch_asks_for_1000_prs(tmp_path):
+    seen = []
+    fetch_prs(tmp_path, run=lambda a, c: seen.append(a) or (0, "[]"))
+    assert seen[0][seen[0].index("--limit") + 1] == "1000"
