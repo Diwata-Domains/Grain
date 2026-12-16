@@ -1,0 +1,106 @@
+# SPDX-FileCopyrightText: 2024-2026 Shaznay Sison
+# SPDX-License-Identifier: MIT
+
+"""Studio view: packets + PR evidence -> in flight / waiting on you / next / stale."""
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from grain.services.studio_github import PullRequest
+from grain.services.studio_service import build_view, classify, view_to_dict
+from grain.services.studio_workspace import PacketInfo
+
+NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
+
+
+def pkt(status: str) -> PacketInfo:
+    return PacketInfo("w", "TASK-0001", "t", status, Path("/x"))
+
+
+def pr(state: str, age_days: int = 1) -> PullRequest:
+    t = NOW - timedelta(days=age_days)
+    return PullRequest(1, state, "feature/w-x-TASK-0001", "u", t, t)
+
+
+def make_workspace(path: Path, packets: dict[str, str]) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "grain.toml").write_text(f'[project]\nname = "{path.name}"\n')
+    for i, (task_id, status) in enumerate(packets.items(), start=1):
+        d = path / "tasks" / f"P1-T{i:02d}-{task_id}"
+        d.mkdir(parents=True)
+        (d / "task.md").write_text(f"# Task: t{i}\n\n## Metadata\n- **Status:** {status}\n")
+    return path
+
+
+def test_merged_not_done_is_awaiting_approval():
+    assert classify(pkt("review"), pr("MERGED"), NOW) == ("waiting_on_you", "awaiting your approval")
+
+
+def test_done_is_hidden_even_with_open_pr():
+    assert classify(pkt("done"), pr("OPEN"), NOW) is None
+
+
+def test_ready_without_pr_is_next():
+    assert classify(pkt("ready"), None, NOW) == ("next", "ready")
+
+
+def test_open_pr_is_in_review():
+    assert classify(pkt("in_progress"), pr("OPEN"), NOW) == ("in_flight", "in review")
+
+
+def test_in_progress_without_pr_reads_naturally():
+    assert classify(pkt("in_progress"), None, NOW) == ("in_flight", "in progress")
+
+
+def test_needs_fix_without_pr():
+    assert classify(pkt("needs_fix"), None, NOW) == ("in_flight", "needs fix")
+
+
+def test_closed_unmerged_needs_decision():
+    assert classify(pkt("in_progress"), pr("CLOSED"), NOW) == ("waiting_on_you", "PR closed, needs a decision")
+
+
+def test_unknown_and_draft_hidden():
+    assert classify(pkt("unknown"), None, NOW) is None
+    assert classify(pkt("draft"), None, NOW) is None
+
+
+def test_build_view_missing_path_and_github_down(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
+    view = build_view([ws, tmp_path / "gone"], NOW, fetch=lambda root: None, git_toplevel=lambda p: tmp_path)
+    assert view.missing == [str(tmp_path / "gone")]
+    assert [i.task_id for i in view.in_flight] == ["TASK-0001"]
+    assert view.github == {str(tmp_path): False}
+
+
+def test_open_pr_older_than_7_days_is_stale(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
+    old = PullRequest(9, "OPEN", "feature/w-x-TASK-0001", "u", NOW - timedelta(days=8), NOW - timedelta(days=8))
+    view = build_view([ws], NOW, fetch=lambda root: [old], git_toplevel=lambda p: tmp_path)
+    assert [i.task_id for i in view.stale] == ["TASK-0001"]
+    assert [i.pr_number for i in view.in_flight] == [9]
+
+
+def test_fetch_called_once_per_repo(tmp_path):
+    a = make_workspace(tmp_path / "a", {"TASK-0001": "ready"})
+    b = make_workspace(tmp_path / "b", {"TASK-0001": "ready"})
+    calls = []
+    build_view([a, b], NOW, fetch=lambda root: calls.append(root) or [], git_toplevel=lambda p: tmp_path)
+    assert calls == [tmp_path]
+
+
+def test_same_task_id_in_two_workspaces_matches_own_pr(tmp_path):
+    a = make_workspace(tmp_path / "apex", {"TASK-0004": "review"})
+    b = make_workspace(tmp_path / "assay", {"TASK-0004": "in_progress"})
+    prs = [PullRequest(326, "MERGED", "feature/apex-shell-TASK-0004", "u1", NOW, NOW),
+           PullRequest(410, "OPEN", "feature/assay-tix-TASK-0004", "u2", NOW, NOW)]
+    view = build_view([a, b], NOW, fetch=lambda root: prs, git_toplevel=lambda p: tmp_path)
+    assert [(i.workspace, i.pr_number) for i in view.waiting_on_you] == [("apex", 326)]
+    assert [(i.workspace, i.pr_number) for i in view.in_flight] == [("assay", 410)]
+
+
+def test_view_to_dict_is_json_shaped(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
+    d = view_to_dict(build_view([ws], NOW, fetch=lambda root: None, git_toplevel=lambda p: tmp_path))
+    assert set(d) == {"in_flight", "waiting_on_you", "next", "stale", "missing", "github"}
+    assert d["next"][0]["task_id"] == "TASK-0001"
