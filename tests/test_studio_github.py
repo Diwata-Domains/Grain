@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2024-2026 Shaznay Sison
+# SPDX-License-Identifier: MIT
+
+"""Studio indexes PRs per repo and links them to packets by scope + task id."""
+
+from datetime import datetime, timezone
+
+from grain.services.studio_github import PullRequest, fetch_prs, match_pr
+
+T0 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+T1 = datetime(2026, 12, 10, tzinfo=timezone.utc)
+T2 = datetime(2026, 12, 15, tzinfo=timezone.utc)
+APEX = PullRequest(326, "MERGED", "feature/apex-desktop-shell-TASK-0004", "u", T1, T0)
+ASSAY = PullRequest(410, "OPEN", "feature/assay-agent-tickets-TASK-0004", "u", T2, T0)
+
+
+def test_scope_disambiguates_same_task_id():
+    assert match_pr([APEX, ASSAY], "TASK-0004", "apex").number == 326
+    assert match_pr([APEX, ASSAY], "TASK-0004", "assay").number == 410
+
+
+def test_no_scope_matches_task_id_alone_prefers_open():
+    assert match_pr([APEX, ASSAY], "TASK-0004", None).number == 410
+
+
+def test_scope_match_is_case_insensitive():
+    pr = PullRequest(1, "OPEN", "Feature/Apex-thing-task-0009", "u", T1, T0)
+    assert match_pr([pr], "TASK-0009", "apex") is pr
+
+
+def test_scope_prefix_does_not_match_longer_scope():
+    pr = PullRequest(2, "OPEN", "feature/apex-desktop-TASK-0004", "u", T1, T0)
+    assert match_pr([pr], "TASK-0004", "ape") is None
+
+
+def test_task_id_must_not_be_a_prefix_of_a_longer_number():
+    pr = PullRequest(3, "OPEN", "feature/apex-x-TASK-00041", "u", T1, T0)
+    assert match_pr([pr], "TASK-0004", "apex") is None
+
+
+def test_fetch_returns_none_when_gh_fails(tmp_path):
+    assert fetch_prs(tmp_path, run=lambda a, c: (1, "")) is None
+
+
+def test_fetch_returns_none_when_gh_missing(tmp_path):
+    def boom(a, c):
+        raise FileNotFoundError
+    assert fetch_prs(tmp_path, run=boom) is None
+
+
+def test_fetch_returns_none_on_bad_json(tmp_path):
+    assert fetch_prs(tmp_path, run=lambda a, c: (0, "not json")) is None
+
+
+def test_fetch_parses_json(tmp_path):
+    out = ('[{"number":5,"state":"OPEN","headRefName":"b","url":"u",'
+           '"updatedAt":"2026-12-16T10:00:00Z","createdAt":"2026-12-10T10:00:00Z"}]')
+    pr = fetch_prs(tmp_path, run=lambda a, c: (0, out))[0]
+    assert (pr.number, pr.updated_at) == (5, datetime(2026, 12, 16, 10, tzinfo=timezone.utc))
