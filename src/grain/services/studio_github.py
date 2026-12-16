@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-_FIELDS = "number,state,headRefName,url,updatedAt,createdAt"
+_FIELDS = "number,state,headRefName,url,updatedAt,createdAt,title"
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,7 @@ class PullRequest:
     url: str
     updated_at: datetime
     created_at: datetime
+    title: str = ""
 
 
 def _run(args: list[str], cwd: Path) -> tuple[int, str]:
@@ -58,6 +59,7 @@ def fetch_prs(repo_root: Path, run: Callable[[list[str], Path], tuple[int, str]]
                 url=str(r["url"]),
                 updated_at=_ts(r["updatedAt"]),
                 created_at=_ts(r["createdAt"]),
+                title=str(r.get("title") or ""),
             )
             for r in rows
         ]
@@ -75,8 +77,18 @@ def _matches(branch: str, task_id: str, scope: str | None) -> bool:
     return tail.startswith(scope.lower() + "-")
 
 
+def _title_matches(title: str, task_id: str, scope: str | None) -> bool:
+    # Trace titles: "type(scope): summary [TASK-####]". Branches may omit the task id; titles don't.
+    t = title.lower()
+    if not re.search(re.escape(task_id.lower()) + r"(?!\d)", t):
+        return False
+    if scope is None:
+        return True
+    return re.match(r"^\w+\(" + re.escape(scope.lower()) + r"\)", t) is not None
+
+
 def match_pr(prs: list[PullRequest], task_id: str, scope: str | None) -> PullRequest | None:
-    hits = [p for p in prs if _matches(p.branch, task_id, scope)]
+    hits = [p for p in prs if _matches(p.branch, task_id, scope) or _title_matches(p.title, task_id, scope)]
     if not hits:
         return None
     return max(hits, key=lambda p: (p.state == "OPEN", p.updated_at))

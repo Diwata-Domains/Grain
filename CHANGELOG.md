@@ -1,5 +1,8 @@
 ## [Unreleased]
 
+### Added
+- `grain studio`: a read-only view across every registered workspace (in flight, waiting on you, next, stale), with `scan`, `add` and `remove` for the registry, plus the `studio_view` MCP tool. Packets link to PRs by scope and task id, from the branch or the PR title. Works without GitHub. (TASK-0236)
+
 ## [0.8.0] — 2026-07-17
 
 grain-kit now consumes Grain's vocabulary and engine as separate published packages

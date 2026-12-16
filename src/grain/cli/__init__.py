@@ -42,6 +42,7 @@ from .hooks import hooks_group
 from .archive import archive_group
 from .doctor import doctor_cmd
 from .status import status_cmd
+from .studio import studio_group
 from .notes import notes_group
 from .report import report_cmd
 from .metrics import metrics_group
@@ -354,6 +355,7 @@ main.add_command(hooks_group)
 main.add_command(archive_group)
 main.add_command(doctor_cmd)
 main.add_command(status_cmd)
+main.add_command(studio_group)
 main.add_command(notes_group)
 main.add_command(report_cmd)
 main.add_command(metrics_group)

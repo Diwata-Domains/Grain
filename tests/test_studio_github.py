@@ -57,3 +57,16 @@ def test_fetch_parses_json(tmp_path):
            '"updatedAt":"2026-12-16T10:00:00Z","createdAt":"2026-12-10T10:00:00Z"}]')
     pr = fetch_prs(tmp_path, run=lambda a, c: (0, out))[0]
     assert (pr.number, pr.updated_at) == (5, datetime(2026, 12, 16, 10, tzinfo=timezone.utc))
+
+
+def test_title_matches_when_branch_has_no_task_id():
+    pr = PullRequest(327, "MERGED", "chore/apex-workflow-reentry", "u", T1, T0,
+                     title="docs(apex): restore workflow truth and seed grain files [TASK-0005]")
+    assert match_pr([pr], "TASK-0005", "apex") is pr
+    assert match_pr([pr], "TASK-0005", "assay") is None
+
+
+def test_title_without_scope_parens_matches_only_unscoped():
+    pr = PullRequest(8, "OPEN", "fix/thing", "u", T1, T0, title="Phase 19 work [TASK-0058]")
+    assert match_pr([pr], "TASK-0058", None) is pr
+    assert match_pr([pr], "TASK-0058", "diwa") is None

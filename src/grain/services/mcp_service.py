@@ -94,6 +94,16 @@ TOOLS: tuple[McpTool, ...] = (
             "additionalProperties": False,
         },
     ),
+    McpTool(
+        name="studio_view",
+        title="Studio View",
+        description=(
+            "Read-only view across every registered Grain workspace: what's in flight, what's waiting "
+            "on the founder (merged PRs awaiting approval, closed PRs needing a decision), what's next, "
+            "and what's stale. Use for 'what's in flight?' or 'what's next?' across the studio."
+        ),
+        input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    ),
 )
 
 
@@ -274,6 +284,16 @@ def _call_tool(root: Path, name: str, arguments: dict) -> dict:
                     "files_created": result.files_created,
                 }
             )
+
+        if name == "studio_view":
+            from datetime import datetime, timezone
+
+            from grain.services.studio_registry import load_registry, registry_path
+            from grain.services.studio_service import build_view, view_to_dict
+
+            paths = load_registry(registry_path())
+            view = build_view(paths, datetime.now(tz=timezone.utc))
+            return _tool_success({"ok": True, "workspaces": len(paths), "view": view_to_dict(view)})
 
         if name == "capture":
             from grain.services.capture_service import CaptureError, capture

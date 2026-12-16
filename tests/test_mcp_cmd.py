@@ -92,6 +92,7 @@ def test_mcp_initialize_and_list_tools(tmp_path: Path) -> None:
         "review_summary",
         "office_review_show",
         "create_task",
+        "studio_view",
     ]
 
 
@@ -228,3 +229,12 @@ def test_mcp_create_task_requires_integer_phase(tmp_path: Path) -> None:
         },
     )
     assert response["result"]["isError"] is True
+
+
+def test_mcp_calls_studio_view_from_registry(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GRAIN_STUDIO_CONFIG", str(tmp_path / "s.toml"))
+    resp = handle_request(tmp_path, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                     "params": {"name": "studio_view", "arguments": {}}})
+    assert resp is not None and "error" not in resp
+    payload = resp["result"]["structuredContent"]
+    assert payload["view"]["in_flight"] == [] and payload["workspaces"] == 0
