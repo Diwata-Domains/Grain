@@ -93,15 +93,20 @@ def _has_task(pr: PullRequest, task_id: str) -> bool:
 
 
 def pr_owner(pr: PullRequest, siblings: frozenset[str]) -> str | None:
-    """The sibling scope a PR belongs to: the longest one its branch or title names, else None."""
+    """The sibling scope a PR belongs to, else None.
+
+    A Trace title ``type(scope): …`` is lint-checked on every commit, so when present it
+    decides: its scope if that is a sibling, otherwise the unscoped workspace. Only a
+    title without a scope falls back to the branch, where the longest sibling prefix wins.
+    """
+    titled = re.match(r"^\w+\(([^)]+)\)", pr.title.strip().lower())
+    if titled:
+        named = titled.group(1)
+        return next((s for s in siblings if s.lower() == named), None)
     b = pr.branch.lower()
     tail = b.split("/", 1)[1] if "/" in b else b
     for scope in sorted(siblings, key=len, reverse=True):
         if tail.startswith(scope.lower() + "-"):
-            return scope
-    title = pr.title.lower()
-    for scope in sorted(siblings, key=len, reverse=True):
-        if re.match(r"^\w+\(" + re.escape(scope.lower()) + r"\)", title):
             return scope
     return None
 

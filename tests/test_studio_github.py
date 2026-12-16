@@ -93,3 +93,17 @@ def test_fetch_asks_for_1000_prs(tmp_path):
     seen = []
     fetch_prs(tmp_path, run=lambda a, c: seen.append(a) or (0, "[]"))
     assert seen[0][seen[0].index("--limit") + 1] == "1000"
+
+
+def test_scoped_title_beats_branch_prefix():
+    # Branch says assay, the lint-checked title says studio (not a workspace): the root owns it.
+    pr = PullRequest(328, "MERGED", "feature/assay-agent-ticketing", "u", T1, T0,
+                     title="docs(studio): add designs [TASK-0093]")
+    assert match_pr([pr], "TASK-0093", None, frozenset({"assay", "apex"})) is pr
+    assert match_pr([pr], "TASK-0093", "assay", frozenset({"assay", "apex"})) is None
+
+
+def test_branch_decides_when_title_has_no_scope():
+    pr = PullRequest(32, "MERGED", "feature/diwa-domains-surface", "u", T1, T0,
+                     title="Domain detail — the manifest made legible [TASK-0023]")
+    assert match_pr([pr], "TASK-0023", "diwa", frozenset({"diwa", "apex"})) is pr
