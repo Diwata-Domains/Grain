@@ -26,7 +26,7 @@ def studio_group(ctx):
     Examples:
       grain studio scan ~/Diwata
       grain studio
-      grain studio --format json
+      grain --format json studio
     """
     if ctx.invoked_subcommand is None:
         ctx.invoke(show_cmd)
