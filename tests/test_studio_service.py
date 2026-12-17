@@ -184,3 +184,19 @@ def test_no_github_ignores_branches(tmp_path):
     view = build_view([ws], NOW, fetch=lambda r: None, git_toplevel=lambda p: tmp_path,
                       branches=lambda r: ["feature/w-thing-TASK-0001"])
     assert [i.task_id for i in view.next] == ["TASK-0001"]
+
+
+def test_branch_without_commits_for_7_days_is_stale(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress", "TASK-0002": "in_progress"})
+    dates = {"feature/w-a-TASK-0001": NOW - timedelta(days=8), "feature/w-b-TASK-0002": NOW - timedelta(days=2)}
+    view = build_view([ws], NOW, fetch=lambda r: [], git_toplevel=lambda p: tmp_path,
+                      branches=lambda r: list(dates), commit_dates=lambda r: dates)
+    assert [i.task_id for i in view.in_flight] == ["TASK-0001", "TASK-0002"]
+    assert [i.task_id for i in view.stale] == ["TASK-0001"]
+
+
+def test_in_progress_without_branch_is_not_called_stale(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
+    view = build_view([ws], NOW, fetch=lambda r: [], git_toplevel=lambda p: tmp_path,
+                      branches=lambda r: [], commit_dates=lambda r: {})
+    assert view.stale == []

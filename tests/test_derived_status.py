@@ -199,3 +199,15 @@ def test_derive_workspace_outside_git_is_recorded(tmp_path):
     ws = _ws(tmp_path / "w", "w", {"TASK-0001": "ready"})
     out = derive_workspace(ws, git_toplevel=lambda p: None)
     assert [(d.status, d.pr) for d in out] == [("ready", None)]
+
+
+def test_branch_last_commit_keeps_newest(tmp_path):
+    from grain.services.studio_github import branch_last_commit
+
+    out = ("refs/heads/feature/a 2026-12-01T10:00:00+00:00\n"
+           "refs/remotes/origin/feature/a 2026-12-05T10:00:00+00:00\n"
+           "refs/remotes/origin/HEAD 2026-12-05T10:00:00+00:00\n"
+           "refs/heads/bad not-a-date\n")
+    got = branch_last_commit(tmp_path, run=lambda a, c: (0, out))
+    assert got == {"feature/a": datetime(2026, 12, 5, 10, tzinfo=timezone.utc)}
+    assert branch_last_commit(tmp_path, run=lambda a, c: (1, "")) == {}

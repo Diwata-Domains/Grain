@@ -62,16 +62,22 @@ def classify(d: Derived) -> tuple[str, str] | None:
     return None
 
 
-def _is_stale(pr: PullRequest | None, now: datetime) -> bool:
-    if pr is None or pr.state != "OPEN":
+def _is_stale(pr: PullRequest | None, now: datetime, last_commit: datetime | None = None) -> bool:
+    """An open PR older than 7 days, or in progress (branch, no PR) with no commit in 7 days."""
+    if pr is None:
+        return last_commit is not None and now - last_commit > STALE_AFTER
+    if pr.state != "OPEN":
         return False
     return now - pr.created_at > STALE_AFTER or now - pr.updated_at > STALE_AFTER
 
 
-def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None, branches=None) -> StudioView:
+def build_view(
+    paths: list[Path], now: datetime, fetch=None, git_toplevel=None, branches=None, commit_dates=None
+) -> StudioView:
     # None means "the module-level default, resolved at call time" so callers and tests can patch it.
     fetch = fetch or (lambda root: studio_github.cached_prs(root, now=now))
     branches = branches or studio_github.list_branches
+    commit_dates = commit_dates or studio_github.branch_last_commit
     git_toplevel = git_toplevel or studio_workspace._git_toplevel
     sections: dict[str, list[StudioItem]] = {"in_flight": [], "waiting_on_you": [], "next": [], "stale": []}
     missing: list[str] = []
@@ -79,6 +85,7 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None, 
     ambiguous: list[str] = []
     pr_cache: dict[str, list[PullRequest] | None] = {}
     branch_cache: dict[str, list[str]] = {}
+    date_cache: dict[str, dict[str, datetime]] = {}
 
     workspaces = []
     for path in paths:
@@ -111,6 +118,7 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None, 
             prs = pr_cache[repo]
             if repo not in branch_cache:
                 branch_cache[repo] = branches(ws.repo_root) if prs is not None else []
+                date_cache[repo] = commit_dates(ws.repo_root) if prs is not None else {}
         is_dup = repo is not None and (repo, ws.scope) in duplicated
         display = str(ws.path.relative_to(ws.repo_root)) if is_dup else ws.name
         for packet in list_packets(ws):
@@ -133,7 +141,8 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None, 
                 recorded=packet.status,
             )
             sections[section].append(item)
-            if section == "in_flight" and _is_stale(pr, now):
+            last_commit = date_cache.get(repo, {}).get(d.branch) if d.branch else None
+            if section == "in_flight" and _is_stale(pr, now, last_commit):
                 sections["stale"].append(item)
 
     order = lambda i: (i.workspace, i.task_id)  # noqa: E731

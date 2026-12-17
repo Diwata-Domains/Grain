@@ -288,3 +288,34 @@ def list_branches(repo_root: Path, run: Callable[[list[str], Path], tuple[int, s
             if "/" in rest and not rest.endswith("/HEAD"):
                 names.add(rest.split("/", 1)[1])
     return sorted(names)
+
+
+def branch_last_commit(
+    repo_root: Path, run: Callable[[list[str], Path], tuple[int, str]] = _run
+) -> dict[str, datetime]:
+    """Newest commit time per branch name (local or remote, remote prefix stripped)."""
+    try:
+        code, out = run(
+            ["git", "for-each-ref", "--format=%(refname) %(committerdate:iso-strict)", "refs/heads", "refs/remotes"],
+            repo_root,
+        )
+    except (FileNotFoundError, subprocess.SubprocessError, OSError):
+        return {}
+    if code != 0:
+        return {}
+    dates: dict[str, datetime] = {}
+    for line in out.splitlines():
+        ref, _, stamp = line.strip().partition(" ")
+        if ref.startswith("refs/heads/"):
+            name = ref[len("refs/heads/"):]
+        elif ref.startswith("refs/remotes/") and "/" in ref[len("refs/remotes/"):] and not ref.endswith("/HEAD"):
+            name = ref[len("refs/remotes/"):].split("/", 1)[1]
+        else:
+            continue
+        try:
+            when = datetime.fromisoformat(stamp)
+        except ValueError:
+            continue
+        if name not in dates or when > dates[name]:
+            dates[name] = when
+    return dates
