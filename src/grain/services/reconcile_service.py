@@ -101,6 +101,7 @@ def reconcile(root: Path, fix: bool = False, dry_run: bool = False) -> Reconcile
     backlog_tasks = _read_all_backlog_tasks(backlog_path)
     backlog_text = backlog_path.read_text(encoding="utf-8")
 
+    derived_by_dir: dict[Path, str] | None = None
     for task_ref, backlog_status in backlog_tasks.items():
         packet_dir = _find_packet_dir(tasks_dir, task_ref)
         if packet_dir is None:
@@ -135,6 +136,13 @@ def reconcile(root: Path, fix: bool = False, dry_run: bool = False) -> Reconcile
 
         if packet_status == backlog_status:
             continue  # In sync
+
+        # Opted-in workspaces generate backlog status from derived status
+        # (`grain task views`); a backlog that matches it is in sync.
+        if derived_by_dir is None:
+            derived_by_dir = _derived_statuses(root)
+        if derived_by_dir.get(packet_dir.resolve()) == backlog_status:
+            continue
 
         # Determine if this is a safe auto-fix
         fix_available = packet_status == "done" and backlog_status != "done"
@@ -563,6 +571,19 @@ def _update_backlog_task_status(text: str, task_ref: str, new_status: str) -> st
         result.append(line)
 
     return "".join(result)
+
+
+def _derived_statuses(root: Path) -> dict[Path, str]:
+    """Derived status per packet dir, only when the workspace opts in; else empty."""
+    from grain.services import derived_status
+
+    if not derived_status.is_opted_in(root):
+        return {}
+    return {
+        d.packet_dir.resolve(): d.status
+        for d in derived_status.derive_workspace(root)
+        if d.packet_dir is not None
+    }
 
 
 def _clear_current_task(current_task_path: Path) -> None:

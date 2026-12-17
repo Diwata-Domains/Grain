@@ -87,6 +87,48 @@ def task_list(ctx):
         click.echo(f"  {r.id:<12}  {r.status:<12}  {r.path.name}")
 
 
+@task_group.command("views")
+@click.option("--dry-run", is_flag=True, help="Show what would change; write nothing.")
+@click.pass_context
+def task_views(ctx, dry_run):
+    """Regenerate current_task.md and backlog status fields from derived status.
+
+    Derived status is the packet's recorded status advanced by branch and PR
+    evidence (never written to task.md). Requires `[status] derived = true` in
+    grain.toml. current_focus.md is not touched.
+
+    \b
+    Examples:
+      grain task views
+      grain task views --dry-run
+    """
+    from grain.services.views_service import sync_views
+
+    repo = ctx.obj.get("repo") if ctx.obj else None
+    fmt = ctx.obj.get("fmt", "text") if ctx.obj else "text"
+    root = resolve_repo_root(repo)
+    result = sync_views(root, dry_run=dry_run)
+    if not result.ok:
+        raise GeneralError("task views", detail="; ".join(result.errors))
+    if fmt == "json":
+        click.echo(json.dumps({
+            "ok": True,
+            "dry_run": dry_run,
+            "files_updated": result.files_updated,
+            "changes": [
+                {"id": d.task_id, "recorded": d.recorded, "derived": d.status, "label": d.label,
+                 "pr": d.pr.url if d.pr else None, "branch": d.branch}
+                for d in result.changes
+            ],
+        }, indent=2))
+        return
+    click.echo(f"task views: ok{'  (dry run)' if dry_run else ''}")
+    for d in result.changes:
+        click.echo(f"  {d.task_id}  {d.recorded} -> {d.status}  ({d.label})")
+    for path in result.files_updated:
+        click.echo(f"  {'would update' if dry_run else 'updated'}   {path}")
+
+
 @task_group.command("next")
 @click.pass_context
 def task_next(ctx):
