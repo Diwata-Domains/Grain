@@ -304,6 +304,7 @@ def _evaluate_workflow_state_core(
                     stop_reason=STOP_WORKFLOW_STATE_DRIFT,
                     blocking_reasons=[
                         f"active packet status '{active_task_status}' does not match backlog status '{backlog_status_for_active}' for {active_packet_task_ref}"
+                        + _derived_hint(root)
                     ],
                     affected_artifacts=[_DEFAULT_BACKLOG_DOC, _DEFAULT_CURRENT_TASK_DOC, str(packet_dir.relative_to(root) / "task.md")],
                     active_phase=current_phase,
@@ -749,6 +750,14 @@ def _task_ref_from_packet_dir(packet_dir: Path) -> str:
     if not match:
         return ""
     return match.group(1)
+
+
+def _derived_hint(root: Path) -> str:
+    from grain.services import derived_status
+
+    if not derived_status.is_opted_in(root):
+        return ""
+    return " (derived-status workspace: PR evidence unavailable or moved on; run `grain task views --refresh`)"
 
 
 def _derived_status_for(root: Path, packet_dir: Path) -> str | None:
