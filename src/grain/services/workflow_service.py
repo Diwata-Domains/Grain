@@ -296,7 +296,9 @@ def _evaluate_workflow_state_core(
                     recommended_prompt="prompts/task.execute.md",
                 )
                 return _result_with_evaluation(root, evaluation)
-            if backlog_status_for_active not in _allowed_backlog_statuses(active_task_status):
+            if backlog_status_for_active not in _allowed_backlog_statuses(
+                active_task_status
+            ) and backlog_status_for_active != _derived_status_for(root, packet_dir):
                 evaluation = WorkflowEvaluation(
                     ok=False,
                     stop_reason=STOP_WORKFLOW_STATE_DRIFT,
@@ -747,6 +749,19 @@ def _task_ref_from_packet_dir(packet_dir: Path) -> str:
     if not match:
         return ""
     return match.group(1)
+
+
+def _derived_status_for(root: Path, packet_dir: Path) -> str | None:
+    """Derived status of one packet when the workspace opts in (`grain task views` wrote the backlog from it)."""
+    from grain.services import derived_status
+
+    if not derived_status.is_opted_in(root):
+        return None
+    target = packet_dir.resolve()
+    for d in derived_status.derive_workspace(root):
+        if d.packet_dir is not None and d.packet_dir.resolve() == target and d.has_evidence:
+            return d.status
+    return None
 
 
 def _allowed_backlog_statuses(packet_status: str) -> set[str]:

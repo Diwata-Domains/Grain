@@ -89,8 +89,9 @@ def task_list(ctx):
 
 @task_group.command("views")
 @click.option("--dry-run", is_flag=True, help="Show what would change; write nothing.")
+@click.option("--refresh", is_flag=True, help="Refetch PRs instead of using the 120 s cache (use right after opening a PR).")
 @click.pass_context
-def task_views(ctx, dry_run):
+def task_views(ctx, dry_run, refresh):
     """Regenerate current_task.md and backlog status fields from derived status.
 
     Derived status is the packet's recorded status advanced by branch and PR
@@ -101,13 +102,14 @@ def task_views(ctx, dry_run):
     Examples:
       grain task views
       grain task views --dry-run
+      grain task views --refresh
     """
     from grain.services.views_service import sync_views
 
     repo = ctx.obj.get("repo") if ctx.obj else None
     fmt = ctx.obj.get("fmt", "text") if ctx.obj else "text"
     root = resolve_repo_root(repo)
-    result = sync_views(root, dry_run=dry_run)
+    result = sync_views(root, dry_run=dry_run, refresh=refresh)
     if not result.ok:
         raise GeneralError("task views", detail="; ".join(result.errors))
     if fmt == "json":

@@ -211,3 +211,30 @@ def test_branch_last_commit_keeps_newest(tmp_path):
     got = branch_last_commit(tmp_path, run=lambda a, c: (0, out))
     assert got == {"feature/a": datetime(2026, 12, 5, 10, tzinfo=timezone.utc)}
     assert branch_last_commit(tmp_path, run=lambda a, c: (1, "")) == {}
+
+
+def test_malformed_cache_rows_refetch(tmp_path, monkeypatch):
+    monkeypatch.setenv("GRAIN_CACHE_DIR", str(tmp_path / "c"))
+    cached_prs(tmp_path, now=NOW, ttl=120, fetch=lambda r: [pr(1, "OPEN", "b")])
+    (f,) = (tmp_path / "c" / "prs").glob("*.json")
+    f.write_text('{"fetched_at": 123, "prs": []}')
+    assert cached_prs(tmp_path, now=NOW, ttl=120, fetch=lambda r: [pr(2, "OPEN", "b")])[0].number == 2
+    f.write_text(json.dumps({"fetched_at": NOW.isoformat(), "prs": [{"number": 1, "updated_at": None}]}))
+    assert cached_prs(tmp_path, now=NOW, ttl=120, fetch=lambda r: [pr(3, "OPEN", "b")])[0].number == 3
+    assert oct(f.stat().st_mode & 0o777) == "0o600"
+
+
+def test_token_fetch_null_timestamps_is_none(tmp_path):
+    rows = [{**ROW, "updated_at": None}]
+    assert fetch_prs_token(tmp_path, "t", http_get=lambda u, h: (200, json.dumps(rows)),
+                           remote=lambda p: "https://github.com/o/r") is None
+
+
+def test_derive_workspace_shared_scope_keeps_recorded(tmp_path, monkeypatch):
+    import grain.services.derived_status as ds
+
+    ws = _ws(tmp_path / "apps" / "eden", "eden", {"TASK-0003": "in_progress"})
+    monkeypatch.setattr(ds, "repo_scopes", lambda r: ["eden", "eden"])
+    monkeypatch.setattr(ds, "gather_evidence", lambda r, refresh=False: Evidence([pr(1, "OPEN", "feature/eden-x-TASK-0003")], []))
+    (d,) = derive_workspace(ws, git_toplevel=lambda p: tmp_path)
+    assert (d.status, d.has_evidence) == ("in_progress", False)

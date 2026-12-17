@@ -4,8 +4,9 @@
 """Studio registry: the user-level list of Grain workspaces ``grain studio`` reads.
 
 Stored as ``workspaces = ["/abs/path", ...]`` in ``~/.config/grain/studio.toml``
-(override with ``GRAIN_STUDIO_CONFIG``). This is the only file the studio view
-ever writes, and only through ``grain studio scan|add|remove``.
+(override with ``GRAIN_STUDIO_CONFIG``). This is the only user file the studio view
+ever writes, and only through ``grain studio scan|add|remove``; besides it, a short-lived
+PR cache lives under ``~/.cache/grain/prs/``. Nothing is written in any workspace.
 """
 
 from __future__ import annotations

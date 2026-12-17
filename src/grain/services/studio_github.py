@@ -12,6 +12,7 @@ multi-workspace repo, starts with the workspace scope
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -67,7 +68,7 @@ def fetch_prs(repo_root: Path, run: Callable[[list[str], Path], tuple[int, str]]
             )
             for r in rows
         ]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -202,7 +203,7 @@ def fetch_prs_token(
                 ))
             if len(rows) < 100:
                 break
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
         return None
     return prs
 
@@ -255,14 +256,17 @@ def cached_prs(
                 PullRequest(**{**r, "updated_at": _ts(r["updated_at"]), "created_at": _ts(r["created_at"])})
                 for r in data["prs"]
             ]
-    except (OSError, ValueError, KeyError, TypeError):
+    except Exception:  # noqa: BLE001 — any unreadable cache is a miss, never an error
         pass
     prs = fetch(repo_root)
     if prs is not None:
         rows = [{**asdict(p), "updated_at": p.updated_at.isoformat(), "created_at": p.created_at.isoformat()} for p in prs]
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"fetched_at": now.isoformat(), "prs": rows}), encoding="utf-8")
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"fetched_at": now.isoformat(), "prs": rows}), encoding="utf-8")
+            os.chmod(tmp, 0o600)  # PR titles of private repos
+            os.replace(tmp, path)
         except OSError:
             pass
     return prs

@@ -155,6 +155,10 @@ def reconcile(root: Path, fix: bool = False, dry_run: bool = False) -> Reconcile
                 check="packet_backlog_mismatch",
                 description=(
                     f"{task_ref}: backlog says '{backlog_status}' but packet task.md says '{packet_status}'"
+                    + (
+                        " (derived-status workspace: if PR evidence moved on, run `grain task views --refresh`)"
+                        if _opted_in(root) else ""
+                    )
                 ),
                 fix_available=fix_available,
                 fix_description=fix_desc,
@@ -573,6 +577,12 @@ def _update_backlog_task_status(text: str, task_ref: str, new_status: str) -> st
     return "".join(result)
 
 
+def _opted_in(root: Path) -> bool:
+    from grain.services import derived_status
+
+    return derived_status.is_opted_in(root)
+
+
 def _derived_statuses(root: Path) -> dict[Path, str]:
     """Derived status per packet dir, only when the workspace opts in; else empty."""
     from grain.services import derived_status
@@ -582,7 +592,7 @@ def _derived_statuses(root: Path) -> dict[Path, str]:
     return {
         d.packet_dir.resolve(): d.status
         for d in derived_status.derive_workspace(root)
-        if d.packet_dir is not None
+        if d.packet_dir is not None and d.has_evidence
     }
 
 

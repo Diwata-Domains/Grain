@@ -28,7 +28,8 @@ BACKLOG_NOTE = (
     "Edit task.md, not these lines.\n"
 )
 _REF = re.compile(r"^(P\d+-T\d+)-TASK-\d+")
-_IN_FLIGHT_ORDER = {"in_progress": 0, "needs_fix": 1, "review": 2}
+# needs_fix first: reconcile expects a needs_fix packet to be the current task.
+_IN_FLIGHT_ORDER = {"needs_fix": 0, "in_progress": 1, "review": 2}
 
 
 @dataclass
@@ -42,7 +43,7 @@ class ViewsResult:
 def _paths(root: Path) -> tuple[Path, Path]:
     try:
         paths = tomllib.loads((root / "grain.toml").read_text(encoding="utf-8")).get("paths", {})
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         paths = {}
     paths = paths if isinstance(paths, dict) else {}
     return (
@@ -56,13 +57,15 @@ def _num(d: Derived) -> int:
     return int(m.group(1)) if m else 0
 
 
-def _in_flight(d: Derived) -> bool:
-    # Merged and awaiting approval is the founder's move, not work in flight.
-    return d.status in _IN_FLIGHT_ORDER and d.label != "awaiting your approval"
+def _rank(d: Derived) -> tuple[int, int]:
+    # Merged and awaiting approval is the founder's move: still current, but after active work.
+    awaiting = d.label == "awaiting your approval"
+    return (_IN_FLIGHT_ORDER[d.status] + (1 if awaiting else 0), -_num(d))
 
 
 def render_current_task(root: Path, derived: list[Derived]) -> str:
-    flying = sorted((d for d in derived if _in_flight(d)), key=lambda d: (_IN_FLIGHT_ORDER[d.status], -_num(d)))
+    # Every backlog row in review/in_progress/needs_fix needs a pointer, or `workflow next` reports drift.
+    flying = sorted((d for d in derived if d.status in _IN_FLIGHT_ORDER), key=_rank)
     lines = [CURRENT_TASK_HEADER, "# Current Task\n", "\n"]
     if not flying:
         lines += ["Task ID: none\n", "Task Path: none\n", "Status: idle\n"]
@@ -84,6 +87,8 @@ def render_backlog(text: str, derived: list[Derived]) -> str:
         if m:
             text = _update_backlog_task_status(text, m.group(1), d.status)
     if BACKLOG_NOTE not in text:
+        if text and not text.endswith("\n"):
+            text += "\n"
         lines = text.splitlines(keepends=True)
         title = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
         if title is None:
@@ -96,14 +101,24 @@ def render_backlog(text: str, derived: list[Derived]) -> str:
     return text
 
 
-def sync_views(root: Path, derived: list[Derived] | None = None, dry_run: bool = False) -> ViewsResult:
+def sync_views(
+    root: Path, derived: list[Derived] | None = None, dry_run: bool = False, refresh: bool = False
+) -> ViewsResult:
     result = ViewsResult()
     if not derived_status.is_opted_in(root):
         result.ok = False
         result.errors.append("derived status is off: add `[status] derived = true` to grain.toml")
         return result
     if derived is None:
-        derived = derived_status.derive_workspace(root)
+        derived = derived_status.derive_workspace(root, refresh=refresh)
+    if any(not d.has_evidence for d in derived):
+        # Regenerating from recorded status would silently undo earlier generated values.
+        result.ok = False
+        result.errors.append(
+            "no PR evidence (gh and GRAIN_GITHUB_TOKEN unavailable, not a git repo, or the scope is "
+            "shared with another workspace in this repo): views not regenerated"
+        )
+        return result
     result.changes = [d for d in derived if d.status != d.recorded or d.label not in (d.status, d.status.replace("_", " "))]
     current_task, backlog = _paths(root)
     targets: list[tuple[Path, str]] = [(current_task, render_current_task(root, derived))]

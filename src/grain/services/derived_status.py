@@ -43,6 +43,7 @@ class Derived:
     pr: PullRequest | None
     branch: str | None
     packet_dir: Path | None = None
+    has_evidence: bool = True  # False: GitHub unavailable or the scope is ambiguous, so status is the recorded one
 
 
 def derive_packet(
@@ -54,7 +55,10 @@ def derive_packet(
     packet_dir: Path | None = None,
 ) -> Derived:
     if evidence is None or evidence.prs is None:
-        return Derived(task_id, recorded, recorded, label(derive(recorded, []), recorded, False), None, None, packet_dir)
+        return Derived(
+            task_id, recorded, recorded, label(derive(recorded, []), recorded, False), None, None, packet_dir,
+            has_evidence=False,
+        )
     pr = match_pr(evidence.prs, task_id, scope, siblings)
     branch = match_branch(evidence.branches, task_id, scope, siblings)
     state = derive(recorded, events_for(branch is not None, pr.state if pr else None))
@@ -64,26 +68,32 @@ def derive_packet(
 def is_opted_in(root: Path) -> bool:
     try:
         data = tomllib.loads((root / "grain.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):  # ValueError covers TOMLDecodeError and non-UTF-8 bytes
         return False
     section = data.get("status")
     return isinstance(section, dict) and section.get("derived") is True
 
 
-def repo_siblings(repo_root: Path) -> frozenset[str]:
-    """Every workspace scope in a repo, so a PR belongs to exactly one workspace."""
+def repo_scopes(repo_root: Path) -> list[str]:
+    """Every workspace scope found in a repo (duplicates kept, so callers can detect them)."""
     from grain.services.studio_registry import scan_workspaces
 
-    scopes = {load_workspace(p, git_toplevel=lambda _p: repo_root).scope for p in scan_workspaces(repo_root)}
-    return frozenset(s for s in scopes if s is not None)
+    scopes = [load_workspace(p, git_toplevel=lambda _p: repo_root).scope for p in scan_workspaces(repo_root)]
+    return [s for s in scopes if s is not None]
+
+
+def repo_siblings(repo_root: Path) -> frozenset[str]:
+    """Every workspace scope in a repo, so a PR belongs to exactly one workspace."""
+    return frozenset(repo_scopes(repo_root))
 
 
 def gather_evidence(
     repo_root: Path,
     prs: Callable[[Path], list[PullRequest] | None] | None = None,
     branches: Callable[[Path], list[str]] | None = None,
+    refresh: bool = False,
 ) -> Evidence:
-    fetch = prs or studio_github.cached_prs
+    fetch = prs or (lambda root: studio_github.cached_prs(root, ttl=0 if refresh else None))
     list_b = branches or studio_github.list_branches
     return Evidence(prs=fetch(repo_root), branches=list_b(repo_root))
 
@@ -93,14 +103,22 @@ def derive_workspace(
     evidence: Evidence | None = None,
     siblings: frozenset[str] | None = None,
     git_toplevel: Callable[[Path], Path | None] | None = None,
+    refresh: bool = False,
 ) -> list[Derived]:
-    """Derived status for every packet in one workspace (evidence gathered if not given)."""
+    """Derived status for every packet in one workspace (evidence gathered if not given).
+
+    Like ``grain studio``, a scope shared by two workspaces in one repo links no PRs:
+    the packets keep their recorded status.
+    """
     ws: Workspace = load_workspace(root, git_toplevel=git_toplevel or studio_workspace._git_toplevel)
     if ws.repo_root is not None:
-        if evidence is None:
-            evidence = gather_evidence(ws.repo_root)
         if siblings is None:
-            siblings = repo_siblings(ws.repo_root)
+            scopes = repo_scopes(ws.repo_root)
+            if ws.scope is not None and scopes.count(ws.scope) > 1:
+                evidence = Evidence(prs=None, branches=[])
+            siblings = frozenset(scopes) | ({ws.scope} if ws.scope else set())
+        if evidence is None:
+            evidence = gather_evidence(ws.repo_root, refresh=refresh)
     packets: list[PacketInfo] = list_packets(ws)
     return [
         derive_packet(p.task_id, p.status, ws.scope, siblings, evidence, p.packet_dir)
