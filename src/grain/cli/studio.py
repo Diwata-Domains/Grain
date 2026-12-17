@@ -53,7 +53,8 @@ def _print_text(view: StudioView) -> None:
         items = getattr(view, key)
         click.echo(f"{heading} ({len(items)})")
         for i in items:
-            click.echo(f"  {i.workspace}  {i.task_id}  {i.label}  {i.title}  {i.pr_url or '-'}")
+            recorded = f"  (task.md: {i.recorded})" if i.recorded and i.recorded != i.status else ""
+            click.echo(f"  {i.workspace}  {i.task_id}  {i.label}{recorded}  {i.title}  {i.pr_url or '-'}")
         click.echo("")
     for repo, ok in sorted(view.github.items()):
         if not ok:

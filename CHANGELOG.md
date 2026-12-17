@@ -2,6 +2,9 @@
 
 ### Added
 - `grain studio`: a read-only view across every registered workspace (in flight, waiting on you, next, stale), with `scan`, `add` and `remove` for the registry, plus the `studio_view` MCP tool. Packets link to PRs by scope and task id, from the branch or the PR title. Works without GitHub. A scoped Trace title (`type(scope): …`) decides a PR's workspace before the branch name does. (TASK-0236)
+- Derived status: a packet's recorded status advanced by branch and PR evidence, through the existing transition table (branch → `in_progress`, PR open → `review`, merged → `review` "awaiting your approval", closed unmerged → flagged). `draft`, `blocked` and `needs_fix` are never changed by evidence, and nothing is written to `task.md`. GitHub is read with `gh`, then `GRAIN_GITHUB_TOKEN`, cached 120 s; without either, status is the recorded one. (TASK-0237)
+- `grain studio` places packets by derived status, so merged packets awaiting approval land in **Waiting on you** and items carry both derived and `recorded` status. (TASK-0237)
+- `grain task views [--dry-run]` regenerates `current_task.md` and backlog status fields from derived status, in workspaces that opt in with `[status] derived = true` in `grain.toml`. `grain workflow reconcile` accepts the generated backlog status there. (TASK-0237)
 
 ## [0.8.0] — 2026-07-17
 

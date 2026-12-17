@@ -1,0 +1,6 @@
+[project]
+name = "grain"
+
+[status]
+# Derived status (grain task views): recorded status advanced by branch and PR evidence.
+derived = true

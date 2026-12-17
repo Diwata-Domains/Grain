@@ -66,3 +66,22 @@ def test_studio_add_and_remove(tmp_path, monkeypatch):
     assert load_registry(tmp_path / "s.toml") == [ws.resolve()]
     CliRunner().invoke(main, ["studio", "remove", str(ws)])
     assert load_registry(tmp_path / "s.toml") == []
+
+
+def test_studio_text_shows_recorded_status_when_derived_differs(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from grain.services.studio_github import PullRequest
+
+    monkeypatch.setenv("GRAIN_STUDIO_CONFIG", str(tmp_path / "s.toml"))
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
+    save_registry(tmp_path / "s.toml", [ws])
+    t = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    merged = PullRequest(3, "MERGED", "feature/w-x-TASK-0001", "https://pr/3", t, t)
+    monkeypatch.setattr("grain.services.studio_workspace._git_toplevel", lambda p: tmp_path)
+    monkeypatch.setattr("grain.services.studio_github.cached_prs", lambda root, now=None: [merged])
+    monkeypatch.setattr("grain.services.studio_github.list_branches", lambda root: [])
+    out = CliRunner().invoke(main, ["studio"])
+    assert out.exit_code == 0, out.output
+    assert "Waiting on you (1)" in out.output
+    assert "w  TASK-0001  awaiting your approval  (task.md: in_progress)  t1  https://pr/3" in out.output
