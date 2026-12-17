@@ -3,9 +3,11 @@
 
 """Studio view: one read-only picture of every registered workspace.
 
-``classify`` is the single place the section rules live. Status vocabulary is
-unchanged: "awaiting your approval" is a label (merged PR, packet not done),
-never a packet status. Nothing here writes to a workspace.
+``classify`` is the single place the section rules live. Placement follows the
+*derived* status (recorded status + branch/PR evidence, through the packet reducer
+in ``domain/packet_evidence.py``). Status vocabulary is unchanged: "awaiting your
+approval" is a label (merged PR, packet in review), never a packet status.
+Nothing here writes to a workspace.
 """
 
 from __future__ import annotations
@@ -14,8 +16,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from grain.services import studio_workspace
-from grain.services.studio_github import PullRequest, fetch_prs, match_pr
+from grain.services import studio_github, studio_workspace
+from grain.services.derived_status import Derived, Evidence, derive_packet
+from grain.services.studio_github import PullRequest
 from grain.services.studio_workspace import PacketInfo, list_packets, load_workspace
 
 STALE_AFTER = timedelta(days=7)
@@ -26,10 +29,11 @@ class StudioItem:
     workspace: str
     task_id: str
     title: str
-    status: str
+    status: str      # derived status (equals recorded when there is no evidence or no GitHub)
     label: str
     pr_url: str | None
     pr_number: int | None
+    recorded: str = ""  # status as written in task.md
 
 
 @dataclass(frozen=True)
@@ -44,20 +48,17 @@ class StudioView:
     ambiguous: list[str]     # "<scope>: <path>, <path>" when two workspaces in one repo share a scope
 
 
-def classify(packet: PacketInfo, pr: PullRequest | None, now: datetime) -> tuple[str, str] | None:
-    status = packet.status
-    if status == "done":
+def classify(d: Derived) -> tuple[str, str] | None:
+    """Place a packet by its derived status (labels come from the packet reducer)."""
+    if d.status == "done":
         return None
-    if pr is not None:
-        if pr.state == "MERGED":
-            return ("waiting_on_you", "awaiting your approval")
-        if pr.state == "CLOSED":
-            return ("waiting_on_you", "PR closed, needs a decision")
-        return ("in_flight", "in review")
-    if status in ("in_progress", "review", "needs_fix"):
-        return ("in_flight", status.replace("_", " "))
-    if status == "ready":
-        return ("next", "ready")
+    pr_state = d.pr.state if d.pr else None
+    if pr_state in ("MERGED", "CLOSED") or d.label == "awaiting your approval":
+        return ("waiting_on_you", d.label)
+    if pr_state == "OPEN" or d.status in ("in_progress", "review", "needs_fix"):
+        return ("in_flight", d.label)
+    if d.status == "ready":
+        return ("next", d.label)
     return None
 
 
@@ -67,15 +68,17 @@ def _is_stale(pr: PullRequest | None, now: datetime) -> bool:
     return now - pr.created_at > STALE_AFTER or now - pr.updated_at > STALE_AFTER
 
 
-def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None) -> StudioView:
+def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None, branches=None) -> StudioView:
     # None means "the module-level default, resolved at call time" so callers and tests can patch it.
-    fetch = fetch or fetch_prs
+    fetch = fetch or (lambda root: studio_github.cached_prs(root, now=now))
+    branches = branches or studio_github.list_branches
     git_toplevel = git_toplevel or studio_workspace._git_toplevel
     sections: dict[str, list[StudioItem]] = {"in_flight": [], "waiting_on_you": [], "next": [], "stale": []}
     missing: list[str] = []
     unparsed: list[str] = []
     ambiguous: list[str] = []
     pr_cache: dict[str, list[PullRequest] | None] = {}
+    branch_cache: dict[str, list[str]] = {}
 
     workspaces = []
     for path in paths:
@@ -106,23 +109,28 @@ def build_view(paths: list[Path], now: datetime, fetch=None, git_toplevel=None) 
             if repo not in pr_cache:
                 pr_cache[repo] = fetch(ws.repo_root)
             prs = pr_cache[repo]
+            if repo not in branch_cache:
+                branch_cache[repo] = branches(ws.repo_root) if prs is not None else []
         is_dup = repo is not None and (repo, ws.scope) in duplicated
         display = str(ws.path.relative_to(ws.repo_root)) if is_dup else ws.name
         for packet in list_packets(ws):
             if packet.status == "unknown":
                 unparsed.append(f"{display} {packet.task_id}")
                 continue
-            pr = None
-            if prs and not is_dup:
-                pr = match_pr(prs, packet.task_id, ws.scope, siblings.get(repo, frozenset()))
-            placed = classify(packet, pr, now)
+            evidence = None
+            if prs is not None and not is_dup:
+                evidence = Evidence(prs=prs, branches=branch_cache.get(repo, []))
+            d = derive_packet(packet.task_id, packet.status, ws.scope, siblings.get(repo, frozenset()), evidence)
+            placed = classify(d)
             if placed is None:
                 continue
             section, label = placed
+            pr = d.pr
             item = StudioItem(
                 workspace=display, task_id=packet.task_id, title=packet.title,
-                status=packet.status, label=label,
+                status=d.status, label=label,
                 pr_url=pr.url if pr else None, pr_number=pr.number if pr else None,
+                recorded=packet.status,
             )
             sections[section].append(item)
             if section == "in_flight" and _is_stale(pr, now):

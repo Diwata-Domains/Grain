@@ -126,6 +126,8 @@ def label(state: PacketState, recorded: str, has_pr: bool) -> str:
         return "PR closed, needs a decision"
     if state.status in FROZEN and state.merged:
         return f"PR merged, packet still {state.status.replace('_', ' ')}"
+    if state.status in FROZEN and has_pr:
+        return f"in review, packet still {state.status.replace('_', ' ')}"
     if state.status == "review" and state.merged:
         return "awaiting your approval"
     if state.status == "review" and has_pr:

@@ -91,7 +91,8 @@ def test_every_step_is_an_allowed_transition(monkeypatch):
         (PacketState("done"), "done", True, "done"),
         (PacketState("in_progress", pr_closed=True), "in_progress", True, "PR closed, needs a decision"),
         (PacketState("draft", merged=True), "draft", True, "PR merged, packet still draft"),
-        (PacketState("needs_fix"), "needs_fix", True, "needs fix"),
+        (PacketState("needs_fix"), "needs_fix", False, "needs fix"),
+        (PacketState("needs_fix"), "needs_fix", True, "in review, packet still needs fix"),
     ],
 )
 def test_labels(state, recorded, has_pr, expected):

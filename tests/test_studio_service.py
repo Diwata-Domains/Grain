@@ -7,7 +7,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from grain.services.studio_github import PullRequest
-from grain.services.studio_service import build_view, classify, view_to_dict
+from grain.services.derived_status import Evidence, derive_packet
+from grain.services.studio_service import build_view, view_to_dict
+from grain.services.studio_service import classify as _classify
 from grain.services.studio_workspace import PacketInfo
 
 NOW = datetime(2026, 12, 16, tzinfo=timezone.utc)
@@ -20,6 +22,11 @@ def pkt(status: str) -> PacketInfo:
 def pr(state: str, age_days: int = 1) -> PullRequest:
     t = NOW - timedelta(days=age_days)
     return PullRequest(1, state, "feature/w-x-TASK-0001", "u", t, t)
+
+
+def classify(packet: PacketInfo, p: PullRequest | None, now=NOW, branch: bool = False):
+    ev = Evidence(prs=[p] if p else [], branches=["feature/w-x-TASK-0001"] if branch else [])
+    return _classify(derive_packet(packet.task_id, packet.status, "w", None, ev))
 
 
 def make_workspace(path: Path, packets: dict[str, str]) -> Path:
@@ -131,4 +138,49 @@ def test_unparseable_packets_are_listed_not_dropped(tmp_path):
     (d / "task.md").write_bytes(b"\xff\xfe not utf-8")
     view = build_view([ws], NOW, fetch=lambda r: None, git_toplevel=lambda p: tmp_path)
     assert view.unparsed == ["w TASK-0002"]
+    assert [i.task_id for i in view.next] == ["TASK-0001"]
+
+
+# ── slice 2: placement follows derived status ───────────────────────────────
+
+def test_in_progress_with_merged_pr_waits_on_you():
+    assert classify(pkt("in_progress"), pr("MERGED")) == ("waiting_on_you", "awaiting your approval")
+
+
+def test_ready_with_branch_is_in_flight():
+    assert classify(pkt("ready"), None, branch=True) == ("in_flight", "in progress")
+
+
+def test_draft_with_merged_pr_is_flagged_not_advanced():
+    assert classify(pkt("draft"), pr("MERGED")) == ("waiting_on_you", "PR merged, packet still draft")
+
+
+def test_draft_with_open_pr_is_in_flight():
+    assert classify(pkt("draft"), pr("OPEN")) == ("in_flight", "in review, packet still draft")
+
+
+def test_draft_with_branch_only_stays_hidden():
+    assert classify(pkt("draft"), None, branch=True) is None
+
+
+def test_items_carry_derived_and_recorded_status(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
+    merged = PullRequest(5, "MERGED", "feature/w-x-TASK-0001", "u", NOW, NOW)
+    view = build_view([ws], NOW, fetch=lambda r: [merged], git_toplevel=lambda p: tmp_path, branches=lambda r: [])
+    item = view.waiting_on_you[0]
+    assert (item.status, item.recorded, item.label) == ("review", "in_progress", "awaiting your approval")
+
+
+def test_branch_evidence_moves_ready_into_flight(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
+    view = build_view([ws], NOW, fetch=lambda r: [], git_toplevel=lambda p: tmp_path,
+                      branches=lambda r: ["feature/w-thing-TASK-0001"])
+    assert [(i.task_id, i.label) for i in view.in_flight] == [("TASK-0001", "in progress")]
+    assert view.next == []
+
+
+def test_no_github_ignores_branches(tmp_path):
+    ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
+    view = build_view([ws], NOW, fetch=lambda r: None, git_toplevel=lambda p: tmp_path,
+                      branches=lambda r: ["feature/w-thing-TASK-0001"])
     assert [i.task_id for i in view.next] == ["TASK-0001"]

@@ -26,7 +26,7 @@ def test_studio_json_uses_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("GRAIN_STUDIO_CONFIG", str(tmp_path / "s.toml"))
     ws = make_workspace(tmp_path / "w", {"TASK-0001": "ready"})
     save_registry(tmp_path / "s.toml", [ws])
-    monkeypatch.setattr("grain.services.studio_service.fetch_prs", lambda root: None)
+    monkeypatch.setattr("grain.services.studio_github.cached_prs", lambda root, now=None: None)
     out = CliRunner().invoke(main, ["--format", "json", "studio"])
     assert out.exit_code == 0, out.output
     assert json.loads(out.output)["next"][0]["task_id"] == "TASK-0001"
@@ -36,7 +36,7 @@ def test_studio_text_sections_and_github_note(tmp_path, monkeypatch):
     monkeypatch.setenv("GRAIN_STUDIO_CONFIG", str(tmp_path / "s.toml"))
     ws = make_workspace(tmp_path / "w", {"TASK-0001": "in_progress"})
     save_registry(tmp_path / "s.toml", [ws, tmp_path / "gone"])
-    monkeypatch.setattr("grain.services.studio_service.fetch_prs", lambda root: None)
+    monkeypatch.setattr("grain.services.studio_github.cached_prs", lambda root, now=None: None)
     out = CliRunner().invoke(main, ["studio"])
     assert out.exit_code == 0, out.output
     for heading in ("In flight", "Waiting on you", "Next", "Stale"):
