@@ -19,7 +19,7 @@ from pathlib import Path
 from grain.services import studio_github, studio_workspace
 from grain.services.derived_status import Derived, Evidence, derive_packet
 from grain.services.studio_github import PullRequest
-from grain.services.studio_workspace import PacketInfo, list_packets, load_workspace
+from grain.services.studio_workspace import list_packets, load_workspace
 
 STALE_AFTER = timedelta(days=7)
 
